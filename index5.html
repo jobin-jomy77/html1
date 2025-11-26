@@ -1,0 +1,408 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Sudoku — Single-file Web Game</title>
+  <style>
+    :root{--bg:#0f1724;--panel:#071022;--accent:#7dd3fc;--muted:#94a3b8;--cell:#0b1220}
+    *{box-sizing:border-box}
+    body{margin:0;min-height:100vh;font-family:Inter,system-ui,Segoe UI,Roboto,Arial;color:#e6eef6;background:linear-gradient(180deg,#021028,#071428);display:flex;align-items:center;justify-content:center;padding:18px}
+    .app{width:100%;max-width:920px;background:linear-gradient(180deg, rgba(255,255,255,0.02), rgba(255,255,255,0.01));border-radius:12px;box-shadow:0 12px 40px rgba(2,6,23,0.6);overflow:hidden}
+    header{display:flex;align-items:center;justify-content:space-between;padding:18px 22px;background:linear-gradient(90deg, rgba(125,211,252,0.04), rgba(124,58,237,0.02));}
+    h1{margin:0;font-size:20px}
+    .container{display:flex;gap:20px;padding:20px}
+    @media (max-width:900px){.container{flex-direction:column;align-items:center}}
+    .board{width:540px;display:grid;grid-template-columns:repeat(9,1fr);gap:3px;padding:6px;background:linear-gradient(180deg, rgba(255,255,255,0.01), rgba(255,255,255,0.01));border-radius:10px}
+    .cell{position:relative;padding:0;background:var(--cell);border-radius:6px;border:1px solid rgba(255,255,255,0.02);height:60px;display:flex;align-items:center;justify-content:center;font-size:20px}
+    input.cell-input{width:100%;height:100%;text-align:center;font-size:20px;background:transparent;border:none;color:inherit;outline:none}
+    .given{color:#9fd1ff;font-weight:700}
+    .conflict{background:rgba(255,80,80,0.08);}
+    .fixed-thick{box-shadow:inset 0 0 0 2px rgba(255,255,255,0.01)}
+    /* bold borders for 3x3 */
+    .cell:nth-child(3n){border-right:2px solid rgba(255,255,255,0.04)}
+    .cell:nth-child(3n+1){border-left:2px solid rgba(255,255,255,0.04)}
+
+    /* controls */
+    .panel{flex:1;min-width:260px;max-width:340px;background:var(--panel);padding:14px;border-radius:10px;border:1px solid rgba(255,255,255,0.02)}
+    .controls{display:flex;flex-direction:column;gap:10px}
+    select,input,button{padding:10px;border-radius:8px;border:1px solid rgba(255,255,255,0.04);background:transparent;color:inherit;font-size:15px}
+    .row{display:flex;gap:8px}
+    .btn{cursor:pointer}
+    .btn-primary{background:linear-gradient(90deg,var(--accent),#9b7bff);border:none;color:#05263a;font-weight:700}
+    .small{font-size:13px;color:var(--muted)}
+    footer{padding:12px 18px;background:linear-gradient(90deg, rgba(255,255,255,0.01), rgba(255,255,255,0.01));display:flex;justify-content:space-between;align-items:center}
+    .kbd{display:inline-block;padding:6px 8px;border-radius:6px;border:1px solid rgba(255,255,255,0.03);background:rgba(255,255,255,0.01);font-weight:700}
+  </style>
+</head>
+<body>
+  <main class="app" role="main">
+    <header>
+      <div>
+        <h1>Sudoku — Play in the Browser</h1>
+        <div class="small">Fill the grid so each row, column and 3x3 box contains the digits 1–9.</div>
+      </div>
+      <div class="small">Tip: Use number keys or click cells to input.</div>
+    </header>
+
+    <section class="container">
+      <div>
+        <div id="board" class="board" aria-label="Sudoku board"></div>
+      </div>
+
+      <aside class="panel">
+        <div class="controls">
+          <label class="small">Difficulty</label>
+          <select id="difficulty">
+            <option value="36">Easy</option>
+            <option value="46" selected>Medium</option>
+            <option value="54">Hard</option>
+          </select>
+
+          <div class="row">
+            <button id="newBtn" class="btn btn-primary">New Puzzle</button>
+            <button id="solveBtn" class="btn">Solve</button>
+          </div>
+
+          <div class="row">
+            <button id="checkBtn" class="btn">Check</button>
+            <button id="clearBtn" class="btn">Clear</button>
+          </div>
+
+          <div style="margin-top:8px;">
+            <div class="small">Actions</div>
+            <div style="display:flex;gap:8px;margin-top:8px;flex-wrap:wrap">
+              <button id="hintBtn" class="btn">Hint</button>
+              <button id="undoBtn" class="btn">Undo</button>
+              <button id="redoBtn" class="btn">Redo</button>
+            </div>
+          </div>
+
+          <hr />
+          <div class="small">Status</div>
+          <div id="status" class="small">Ready</div>
+
+          <div style="margin-top:12px" class="small">Controls</div>
+          <div style="display:flex;gap:8px;margin-top:8px;flex-wrap:wrap">
+            <div class="kbd">1–9</div>
+            <div class="kbd">Backspace / Delete</div>
+            <div class="kbd">Arrow keys</div>
+          </div>
+        </div>
+      </aside>
+    </section>
+
+    <footer>
+      <div class="small">Simple Sudoku — Generated & solved with backtracking</div>
+      <div class="small">Save/Export not included — lightweight single file</div>
+    </footer>
+  </main>
+
+  <script>
+    // Basic Sudoku implementation: generator (full board via backtracking), remove cells for puzzle, solver, UI bindings
+    const boardEl = document.getElementById('board');
+    const difficultyEl = document.getElementById('difficulty');
+    const newBtn = document.getElementById('newBtn');
+    const solveBtn = document.getElementById('solveBtn');
+    const checkBtn = document.getElementById('checkBtn');
+    const clearBtn = document.getElementById('clearBtn');
+    const hintBtn = document.getElementById('hintBtn');
+    const statusEl = document.getElementById('status');
+    const undoBtn = document.getElementById('undoBtn');
+    const redoBtn = document.getElementById('redoBtn');
+
+    let model = Array.from({length:9}, ()=>Array(9).fill(0)); // current user board
+    let solution = null; // solved board
+    let givens = Array.from({length:9}, ()=>Array(9).fill(false));
+
+    // history for undo/redo
+    let history = [];
+    let historyIndex = -1;
+
+    // helpers
+    function deepCopy(board){ return board.map(r=>r.slice()); }
+    function setStatus(t){ statusEl.textContent = t; }
+
+    // create cells
+    function renderBoard(){
+      boardEl.innerHTML = '';
+      for(let r=0;r<9;r++){
+        for(let c=0;c<9;c++){
+          const idx = r*9 + c;
+          const cell = document.createElement('div');
+          cell.className = 'cell';
+          // thicker borders for 3x3
+          if(c%3===0) cell.style.borderLeftWidth = '2px';
+          if(c%3===2) cell.style.borderRightWidth = '2px';
+          if(r%3===0) cell.style.borderTopWidth = '2px';
+          if(r%3===2) cell.style.borderBottomWidth = '2px';
+
+          const input = document.createElement('input');
+          input.className = 'cell-input';
+          input.setAttribute('inputmode','numeric');
+          input.setAttribute('maxlength','1');
+          input.dataset.r = r; input.dataset.c = c;
+
+          if(givens[r][c]){
+            input.value = model[r][c] || '';
+            input.disabled = true;
+            input.classList.add('given');
+          } else {
+            input.value = model[r][c] || '';
+            input.disabled = false;
+          }
+
+          input.addEventListener('keydown', onKeyDown);
+          input.addEventListener('input', onInput);
+          input.addEventListener('focus', ()=>{clearConflicts(); highlightPeers(r,c)});
+          input.addEventListener('blur', ()=>{clearHighlights(); validateBoard(false)});
+
+          cell.appendChild(input);
+          boardEl.appendChild(cell);
+        }
+      }
+    }
+
+    function onKeyDown(e){
+      const r = Number(this.dataset.r), c = Number(this.dataset.c);
+      if(e.key >= '1' && e.key <= '9'){
+        e.preventDefault();
+        this.value = e.key;
+        setCell(r,c,Number(e.key));
+      } else if(e.key === 'Backspace' || e.key === 'Delete' || e.key === '0'){
+        e.preventDefault();
+        this.value = '';
+        setCell(r,c,0);
+      } else if(['ArrowUp','ArrowDown','ArrowLeft','ArrowRight'].includes(e.key)){
+        e.preventDefault();
+        moveFocus(r,c,e.key);
+      }
+    }
+
+    function onInput(e){
+      const v = this.value.replace(/[^1-9]/g,'').slice(0,1);
+      this.value = v;
+      const r = Number(this.dataset.r), c = Number(this.dataset.c);
+      setCell(r,c, v ? Number(v) : 0);
+    }
+
+    function moveFocus(r,c,key){
+      let nr=r,nc=c;
+      if(key==='ArrowUp') nr = (r+8)%9;
+      if(key==='ArrowDown') nr = (r+1)%9;
+      if(key==='ArrowLeft') nc = (c+8)%9;
+      if(key==='ArrowRight') nc = (c+1)%9;
+      const idx = nr*9 + nc;
+      const input = boardEl.querySelectorAll('input')[idx];
+      if(input) input.focus();
+    }
+
+    function setCell(r,c,val){
+      if(givens[r][c]) return; // don't change givens
+      model[r][c] = val;
+      pushHistory();
+      renderBoard();
+      validateBoard(false);
+    }
+
+    function pushHistory(){
+      // trim
+      history = history.slice(0, historyIndex+1);
+      history.push(deepCopy(model));
+      historyIndex = history.length -1;
+    }
+
+    undoBtn.addEventListener('click', ()=>{
+      if(historyIndex > 0){ historyIndex--; model = deepCopy(history[historyIndex]); renderBoard(); }
+    });
+    redoBtn.addEventListener('click', ()=>{
+      if(historyIndex < history.length-1){ historyIndex++; model = deepCopy(history[historyIndex]); renderBoard(); }
+    });
+
+    function clearConflicts(){ document.querySelectorAll('.conflict').forEach(el=>el.classList.remove('conflict')); }
+    function clearHighlights(){ document.querySelectorAll('.cell').forEach(el=>el.classList.remove('highlight')); }
+    function highlightPeers(r,c){
+      const inputs = boardEl.querySelectorAll('input');
+      for(let i=0;i<inputs.length;i++){
+        const rr = Number(inputs[i].dataset.r), cc = Number(inputs[i].dataset.c);
+        if(rr===r || cc===c || (Math.floor(rr/3)===Math.floor(r/3) && Math.floor(cc/3)===Math.floor(c/3))){
+          inputs[i].parentElement.classList.add('highlight');
+        }
+      }
+    }
+
+    function validateBoard(showStatus=true){
+      clearConflicts();
+      const conflicts = [];
+      for(let r=0;r<9;r++){
+        for(let c=0;c<9;c++){
+          const v = model[r][c];
+          if(!v) continue;
+          // check row
+          for(let cc=0;cc<9;cc++) if(cc!==c && model[r][cc]===v) conflicts.push([r,c]);
+          // col
+          for(let rr=0;rr<9;rr++) if(rr!==r && model[rr][c]===v) conflicts.push([r,c]);
+          // box
+          const br = Math.floor(r/3)*3, bc = Math.floor(c/3)*3;
+          for(let rr=br;rr<br+3;rr++) for(let cc=bc;cc<bc+3;cc++) if((rr!==r || cc!==c) && model[rr][cc]===v) conflicts.push([r,c]);
+        }
+      }
+      conflicts.forEach(([r,c])=>{
+        const idx = r*9 + c;
+        boardEl.children[idx].classList.add('conflict');
+      });
+      if(showStatus) setStatus(conflicts.length? 'Conflicts found' : (isFilled(model) ? 'Completed (validate with Check)' : 'No conflicts'));
+      return conflicts.length===0;
+    }
+
+    function isFilled(b){ for(let r=0;r<9;r++) for(let c=0;c<9;c++) if(!b[r][c]) return false; return true; }
+
+    // backtracking solver
+    function findEmpty(b){ for(let r=0;r<9;r++) for(let c=0;c<9;c++) if(!b[r][c]) return [r,c]; return null; }
+    function isSafe(b,r,c,val){
+      for(let i=0;i<9;i++) if(b[r][i]===val || b[i][c]===val) return false;
+      const br = Math.floor(r/3)*3, bc = Math.floor(c/3)*3;
+      for(let rr=br;rr<br+3;rr++) for(let cc=bc;cc<bc+3;cc++) if(b[rr][cc]===val) return false;
+      return true;
+    }
+
+    function solveBacktrack(b){
+      const empty = findEmpty(b);
+      if(!empty) return true;
+      const [r,c] = empty;
+      for(let num=1;num<=9;num++){
+        if(isSafe(b,r,c,num)){
+          b[r][c]=num;
+          if(solveBacktrack(b)) return true;
+          b[r][c]=0;
+        }
+      }
+      return false;
+    }
+
+    // generate a full solved board (randomized)
+    function generateFull(){
+      const b = Array.from({length:9}, ()=>Array(9).fill(0));
+      function shuffle(arr){ for(let i=arr.length-1;i>0;i--){ const j=Math.floor(Math.random()*(i+1)); [arr[i],arr[j]]=[arr[j],arr[i]] } return arr; }
+      function fill(b){
+        const pos = findEmpty(b);
+        if(!pos) return true;
+        const [r,c] = pos;
+        const nums = shuffle([1,2,3,4,5,6,7,8,9]);
+        for(const n of nums){
+          if(isSafe(b,r,c,n)){
+            b[r][c]=n;
+            if(fill(b)) return true;
+            b[r][c]=0;
+          }
+        }
+        return false;
+      }
+      fill(b);
+      return b;
+    }
+
+    // remove cells according to difficulty (number = cells to leave)
+    function makePuzzle(full, cellsToLeave){
+      const puzzle = deepCopy(full);
+      let toRemove = 81 - cellsToLeave;
+      const positions = Array.from({length:81}, (_,i)=>i);
+      while(toRemove>0 && positions.length){
+        const idx = Math.floor(Math.random()*positions.length);
+        const pos = positions.splice(idx,1)[0];
+        const r = Math.floor(pos/9), c = pos%9;
+        const backup = puzzle[r][c];
+        puzzle[r][c]=0;
+
+        // check uniqueness by attempting to solve and count solutions (stop early if >1)
+        const copy = deepCopy(puzzle);
+        let solutions = 0;
+        function countSolutions(b){
+          const emp = findEmpty(b);
+          if(!emp){ solutions++; return solutions>1; }
+          const [rr,cc] = emp;
+          for(let n=1;n<=9 && solutions<2;n++){
+            if(isSafe(b,rr,cc,n)){
+              b[rr][cc]=n;
+              if(countSolutions(b)) return true;
+              b[rr][cc]=0;
+            }
+          }
+          return false;
+        }
+        countSolutions(copy);
+        if(solutions>1){ // putting it back to keep uniqueness
+          puzzle[r][c]=backup;
+        } else {
+          toRemove--;
+        }
+      }
+      return puzzle;
+    }
+
+    function loadNew(){
+      setStatus('Generating full board...');
+      // generate solved board
+      const full = generateFull();
+      solution = deepCopy(full);
+      const leave = Number(difficultyEl.value); // number of cells to leave
+      setStatus('Carving puzzle...');
+      const puzzle = makePuzzle(full, leave);
+      model = deepCopy(puzzle);
+      givens = model.map(row=>row.map(v=>!!v));
+      pushHistory(); renderBoard(); setStatus('New puzzle ready');
+    }
+
+    // Solve: fill model with solution
+    solveBtn.addEventListener('click', ()=>{
+      if(!solution){ setStatus('No solution available'); return; }
+      model = deepCopy(solution);
+      renderBoard(); setStatus('Solved (cheat)');
+    });
+
+    checkBtn.addEventListener('click', ()=>{
+      const ok = validateBoard(true);
+      if(ok && isFilled(model)) setStatus('Correct! Puzzle complete.');
+      else if(ok) setStatus('No conflicts so far.');
+    });
+
+    clearBtn.addEventListener('click', ()=>{
+      model = model.map((r,i)=>r.map((v,j)=> givens[i][j] ? v : 0));
+      pushHistory(); renderBoard(); setStatus('Cleared');
+    });
+
+    hintBtn.addEventListener('click', ()=>{
+      // find an empty cell and fill with correct digit from solution
+      if(!solution) { setStatus('No solution available for hints'); return; }
+      for(let r=0;r<9;r++){
+        for(let c=0;c<9;c++){
+          if(!model[r][c]){
+            model[r][c] = solution[r][c];
+            pushHistory(); renderBoard(); setStatus('Hint applied');
+            return;
+          }
+        }
+      }
+      setStatus('No empty cells for hint');
+    });
+
+    // initial
+    newBtn.addEventListener('click', ()=>{ loadNew(); });
+
+    // keyboard: allow global number input to focused cell
+    window.addEventListener('keydown', (e)=>{
+      const active = document.activeElement;
+      if(active && active.classList && active.classList.contains('cell-input')) return; // cell handles it
+      if(e.key>='1' && e.key<='9'){
+        const inputs = boardEl.querySelectorAll('input');
+        const focused = Array.from(inputs).find(i=>i===document.activeElement) || inputs[0];
+        focused.focus();
+        // the cell's keydown handler will process it
+      }
+    });
+
+    // generate first puzzle on load
+    loadNew();
+  </script>
+</body>
+</html>
